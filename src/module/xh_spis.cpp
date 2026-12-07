@@ -15,6 +15,14 @@
 
 #include "xh_cans.h"
 
+/* DWT 周期计数器：拿到 CMSIS 设备头才有；没有就退回 1ms tick 的粗粒度。 */
+#if defined(__has_include)
+#  if __has_include("stm32f4xx.h")
+#    include "stm32f4xx.h"
+#    define XH_SPIS_HAVE_DWT 1
+#  endif
+#endif
+
 #include <cstring>
 
 namespace
@@ -57,7 +65,11 @@ bool s_inited;
 
 uint32_t Cycles(void)
 {
+#if defined(XH_SPIS_HAVE_DWT) && defined(DWT_CTRL_CYCCNTENA_Msk)
   return DWT->CYCCNT;
+#else
+  return XH_OS_v1_TickGet() * 1000u; /* 退回毫秒粒度（单位仍是"微秒计数"） */
+#endif
 }
 
 void Encode(const Record &r, uint8_t *out)
@@ -109,7 +121,7 @@ uint32_t XH_SPIS_v1_Source(void *ctx, uint8_t *buf, uint32_t cap)
     return 0u;
   }
 
-  const XH_Status token = XH_OS_v1_CriticalEnter();
+  const uint32_t token = XH_OS_v1_CriticalEnter();
 
   /* 服务端优先级更高：有应答就先把应答发出去 */
   if (s_resp_active) {
@@ -226,9 +238,11 @@ XH_Status XH_SPIS_v1_Init(const XH_SPIS_Config *cfg)
   s_rx_len = 0u;
 
   /* DWT 周期计数器：用于微秒级延迟计量 */
+  #if defined(XH_SPIS_HAVE_DWT) && defined(DWT_CTRL_CYCCNTENA_Msk)
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   DWT->CYCCNT = 0u;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+  #endif
 
   s_inited = true;
   return XH_STATUS_OK;
@@ -257,7 +271,7 @@ XH_Status XH_SPIS_v1_Read(uint8_t reg, uint8_t *buf, uint8_t len, uint32_t timeo
     return XH_STATUS_BUSY;
   }
 
-  const XH_Status token = XH_OS_v1_CriticalEnter();
+  const uint32_t token = XH_OS_v1_CriticalEnter();
   s_pend.op = XH_SPIS_OP_READ;
   s_pend.reg = reg;
   s_pend.seq = s_seq++;
@@ -273,7 +287,7 @@ XH_Status XH_SPIS_v1_Read(uint8_t reg, uint8_t *buf, uint8_t len, uint32_t timeo
   const uint32_t t0 = XH_OS_v1_TickGet();
   while (!s_done) {
     if ((XH_OS_v1_TickGet() - t0) >= timeout_ms) {
-      const XH_Status t = XH_OS_v1_CriticalEnter();
+      const uint32_t t = XH_OS_v1_CriticalEnter();
       s_pend_active = false;
       ++s_stats.timeouts;
       s_result = XH_STATUS_TIMEOUT;
@@ -301,7 +315,7 @@ XH_Status XH_SPIS_v1_Write(uint8_t reg, const uint8_t *data, uint8_t len, uint32
     return XH_STATUS_BUSY;
   }
 
-  const XH_Status token = XH_OS_v1_CriticalEnter();
+  const uint32_t token = XH_OS_v1_CriticalEnter();
   s_pend.op = XH_SPIS_OP_WRITE;
   s_pend.reg = reg;
   s_pend.seq = s_seq++;
@@ -318,7 +332,7 @@ XH_Status XH_SPIS_v1_Write(uint8_t reg, const uint8_t *data, uint8_t len, uint32
   const uint32_t t0 = XH_OS_v1_TickGet();
   while (!s_done) {
     if ((XH_OS_v1_TickGet() - t0) >= timeout_ms) {
-      const XH_Status t = XH_OS_v1_CriticalEnter();
+      const uint32_t t = XH_OS_v1_CriticalEnter();
       s_pend_active = false;
       ++s_stats.timeouts;
       s_result = XH_STATUS_TIMEOUT;
