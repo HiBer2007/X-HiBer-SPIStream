@@ -12,6 +12,7 @@
  * 延迟用 DWT 周期计数器计量（168 MHz 下 1 µs ≈ 168 周期），比 1 ms 的 tick 精确得多。
  */
 #include "xh_spis.h"
+#include "xh_spis.hpp"
 
 #include "xh_cans.h"
 
@@ -359,3 +360,79 @@ const char *XH_SPIS_v1_Version(void)
 }
 
 }  // extern "C"
+
+// ===========================================================================
+// 权威接口（C++）：XH::SPIS
+// ===========================================================================
+namespace XH {
+namespace SPIS {
+inline namespace v1 {
+
+uint32_t Latency::MinUs()
+{
+  return s_stats.latency_min_us;
+}
+
+uint32_t Latency::AvgUs()
+{
+  return (s_stats.latency_count == 0u) ? 0u : (s_stats.latency_sum_us / s_stats.latency_count);
+}
+
+uint32_t Latency::MaxUs()
+{
+  return s_stats.latency_max_us;
+}
+
+uint32_t Latency::Samples()
+{
+  return s_stats.latency_count;
+}
+
+XH_Status Core::Init(const XH_SPIS_Config *cfg)
+{
+  return XH_SPIS_v1_Init(cfg);
+}
+
+XH_Status Core::Start()
+{
+  return XH_SPIS_v1_Start();
+}
+
+XH_Status Core::Read(uint8_t reg, uint8_t *buf, uint8_t len, uint32_t timeout_ms)
+{
+  return XH_SPIS_v1_Read(reg, buf, len, timeout_ms);
+}
+
+XH_Status Core::Write(uint8_t reg, const uint8_t *data, uint8_t len, uint32_t timeout_ms)
+{
+  return XH_SPIS_v1_Write(reg, data, len, timeout_ms);
+}
+
+void Core::Poll()
+{
+  XH_SPIS_v1_Poll();
+}
+
+XH_Status Core::Stats(XH_SPIS_Stats *out)
+{
+  return XH_SPIS_v1_GetStats(out);
+}
+
+const char *Core::Version()
+{
+  return XH_SPIS_v1_Version();
+}
+
+uint32_t Core::Source(void *ctx, uint8_t *buf, uint32_t cap)
+{
+  return XH_SPIS_v1_Source(ctx, buf, cap);
+}
+
+void Core::Sink(void *ctx, const uint8_t *data, uint32_t len)
+{
+  XH_SPIS_v1_Sink(ctx, data, len);
+}
+
+}  // namespace v1
+}  // namespace SPIS
+}  // namespace XH
