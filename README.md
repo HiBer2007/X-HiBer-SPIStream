@@ -89,3 +89,7 @@ C++ 权威接口：`XH::SPIS::v1::Core`（`Init/Start/Transfer/Stats/Source/Sink
 - MASTER 一次只允许一个在途事务：`s_pend` 单槽，重入返回 `XH_STATUS_BUSY`。
 - 一个 SPIS 实例绑一条片选（SERVANT 的 `transfer` 回调自己管 CS）；要同时访问另一颗 die，需第二组会话/实例，或扩展记录格式加 CS 选择字段。
 - `Transfer` 阻塞等待应答，只能在任务上下文调用；记录泵由 CANStream 会话线程（或 `XH_CANS_v1_Poll`）驱动。
+
+## 性能与资源开销
+
+链接期占用取自真实固件 Release 映像的逐库统计（`-Os`）：FLASH 1104 B / SRAM 189 B。
