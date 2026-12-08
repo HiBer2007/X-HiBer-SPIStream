@@ -29,10 +29,10 @@ class Latency {
 /** @brief SPI 事务记录（8 字节线上格式的 C++ 视图）。 */
 struct Record {
   uint8_t op;    /**< XH_SPIS_Op */
-  uint8_t reg;   /**< 寄存器地址 */
   uint8_t seq;   /**< 事务序号 */
-  uint8_t len;   /**< 数据字节数 0..4 */
-  uint8_t data[XH_SPIS_DATA_BYTES];
+  uint8_t len;   /**< 事务字节数 1..4 */
+  uint8_t rsvd;  /**< 保留 0 */
+  uint8_t data[XH_SPIS_DATA_BYTES]; /**< 请求：要打上 SPI 的字节；应答：收到的字节 */
 
   static constexpr uint32_t Bytes() { return XH_SPIS_RECORD_BYTES; }
 };
@@ -43,8 +43,9 @@ struct Record {
  * 用法（MASTER）：
  * @code
  * XH::SPIS::Core::Init(&cfg);
- * uint8_t who = 0;
- * XH::SPIS::Core::Read(0x75u, &who, 1u, 100u);
+ * uint8_t tx[2] = {0x00u | 0x80u, 0x55u};  /* BMI088 陀螺 CHIP_ID 读命令 */
+ * uint8_t rx[2] = {0};
+ * XH::SPIS::Core::Transfer(tx, 2u, rx, 100u);  /* rx[1] == 0x0F */
  * @endcode
  */
 class Core {
@@ -52,13 +53,9 @@ class Core {
   static XH_Status Init(const XH_SPIS_Config *cfg);
   static XH_Status Start();
 
-  /** @brief 读寄存器（阻塞直到应答或超时）。 */
-  static XH_Status Read(uint8_t reg, uint8_t *buf, uint8_t len,
-                        uint32_t timeout_ms = 100u);
-
-  /** @brief 写寄存器（阻塞直到 ACK 或超时）。 */
-  static XH_Status Write(uint8_t reg, const uint8_t *data, uint8_t len,
-                         uint32_t timeout_ms = 100u);
+  /** @brief 执行一次 SPI 事务（阻塞直到应答或超时）。 */
+  static XH_Status Transfer(const uint8_t *tx, uint8_t len, uint8_t *rx,
+                            uint32_t timeout_ms = 100u);
 
   /** @brief 无 RTOS 时的泵（有 CANStream 线程时无需调用）。 */
   static void Poll();

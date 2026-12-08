@@ -34,9 +34,9 @@ constexpr uint32_t kCyclesPerUs = 168u; /* STM32F407 @168MHz */
 
 struct Record {
   uint8_t op;
-  uint8_t reg;
   uint8_t seq;
   uint8_t len;
+  uint8_t rsvd;
   uint8_t data[kMaxData];
 };
 
@@ -82,9 +82,9 @@ uint32_t Cycles(void)
 void Encode(const Record &r, uint8_t *out)
 {
   out[0] = r.op;
-  out[1] = r.reg;
-  out[2] = r.seq;
-  out[3] = r.len;
+  out[1] = r.seq;
+  out[2] = r.len;
+  out[3] = 0u;
   const uint8_t n = (r.len > kMaxData) ? kMaxData : r.len;
   for (uint8_t i = 0u; i < n; ++i) {
     out[4u + i] = r.data[i];
@@ -100,12 +100,12 @@ bool Decode(const uint8_t *in, uint32_t len, Record *out)
     return false;
   }
   out->op = in[0];
-  out->reg = in[1];
-  out->seq = in[2];
-  out->len = in[3];
-  if (out->len > kMaxData) {
+  out->seq = in[1];
+  out->len = in[2];
+  if ((out->len == 0u) || (out->len > kMaxData)) {
     return false;
   }
+  out->rsvd = in[3];
   std::memcpy(out->data, &in[4], kMaxData);
   return true;
 }
@@ -164,13 +164,15 @@ void XH_SPIS_v1_Sink(void *ctx, const uint8_t *data, uint32_t len)
   }
 
   if (s_role == XH_SPIS_ROLE_MASTER) {
-    /* 只认应答；seq 不匹配视为陈旧应答丢弃 */
-    if ((r.op != XH_SPIS_OP_READ_ACK) && (r.op != XH_SPIS_OP_WRITE_ACK)) {
+    /* 只认应答 */
+    if (r.op != XH_SPIS_OP_XFER_ACK) {
       ++s_stats.errors;
       return;
     }
     if (!s_pend_active || (r.seq != s_pend.seq)) {
-      return; /* 迟到的应答，忽略（不计错误） */
+      /* 迟到/失配的应答：单独计数，区分“没回来”和“回来晚了” */
+      ++s_stats.late_acks;
+      return;
     }
     ++s_stats.responses;
     /* 延迟：从请求真正发出到应答到达 */
@@ -195,7 +197,7 @@ void XH_SPIS_v1_Sink(void *ctx, const uint8_t *data, uint32_t len)
 
   /* 服务端：执行真正的事务，把结果排进待发队列 */
   ++s_req_recv;
-  if ((r.op != XH_SPIS_OP_READ) && (r.op != XH_SPIS_OP_WRITE)) {
+  if (r.op != XH_SPIS_OP_XFER) {
     ++s_stats.errors;
     return;
   }
@@ -207,7 +209,8 @@ void XH_SPIS_v1_Sink(void *ctx, const uint8_t *data, uint32_t len)
   uint8_t tx[kMaxData] = {0};
   uint8_t rx[kMaxData] = {0};
   std::memcpy(tx, r.data, kMaxData);
-  if (s_transfer(s_transfer_ctx, tx, rx, kMaxData) != 0) {
+  /* 按记录里的 len 执行（v0.1 bug：固定打满 4 字节，且 reg 从未变成命令） */
+  if (s_transfer(s_transfer_ctx, tx, rx, r.len) != 0) {
     ++s_stats.errors;
     return;
   }
@@ -219,10 +222,10 @@ void XH_SPIS_v1_Sink(void *ctx, const uint8_t *data, uint32_t len)
     s_resp_tail = (s_resp_tail + 1u) % kRespQueue;
   }
   Record &slot = s_resp[s_resp_head];
-  slot.op = (r.op == XH_SPIS_OP_READ) ? XH_SPIS_OP_READ_ACK : XH_SPIS_OP_WRITE_ACK;
-  slot.reg = r.reg;
+  slot.op = XH_SPIS_OP_XFER_ACK;
   slot.seq = r.seq;
   slot.len = r.len;
+  slot.rsvd = 0u;
   std::memcpy(slot.data, rx, kMaxData);
   s_resp_head = next;
 }
@@ -278,9 +281,9 @@ void XH_SPIS_v1_Poll(void)
      XH_CANS_v1_Poll()，这里没有额外工作。保留接口以统一生命周期。 */
 }
 
-XH_Status XH_SPIS_v1_Read(uint8_t reg, uint8_t *buf, uint8_t len, uint32_t timeout_ms)
+XH_Status XH_SPIS_v1_Transfer(const uint8_t *tx, uint8_t len, uint8_t *rx, uint32_t timeout_ms)
 {
-  if ((buf == nullptr) || (len == 0u) || (len > kMaxData)) {
+  if ((tx == nullptr) || (len == 0u) || (len > kMaxData)) {
     return XH_STATUS_ARG_ERR;
   }
   if (!s_inited || (s_role != XH_SPIS_ROLE_MASTER)) {
@@ -291,11 +294,12 @@ XH_Status XH_SPIS_v1_Read(uint8_t reg, uint8_t *buf, uint8_t len, uint32_t timeo
   }
 
   const uint32_t token = XH_OS_v1_CriticalEnter();
-  s_pend.op = XH_SPIS_OP_READ;
-  s_pend.reg = reg;
+  s_pend.op = XH_SPIS_OP_XFER;
   s_pend.seq = s_seq++;
   s_pend.len = len;
+  s_pend.rsvd = 0u;
   std::memset(s_pend.data, 0, sizeof(s_pend.data));
+  std::memcpy(s_pend.data, tx, len);
   s_pend_active = true;
   s_pend_sent = false;
   s_done = false;
@@ -317,48 +321,9 @@ XH_Status XH_SPIS_v1_Read(uint8_t reg, uint8_t *buf, uint8_t len, uint32_t timeo
   }
 
   if (s_result == XH_STATUS_OK) {
-    std::memcpy(buf, s_rx, len);
-  }
-  return s_result;
-}
-
-XH_Status XH_SPIS_v1_Write(uint8_t reg, const uint8_t *data, uint8_t len, uint32_t timeout_ms)
-{
-  if ((data == nullptr) || (len == 0u) || (len > kMaxData)) {
-    return XH_STATUS_ARG_ERR;
-  }
-  if (!s_inited || (s_role != XH_SPIS_ROLE_MASTER)) {
-    return XH_STATUS_STATE_ERR;
-  }
-  if (s_pend_active) {
-    return XH_STATUS_BUSY;
-  }
-
-  const uint32_t token = XH_OS_v1_CriticalEnter();
-  s_pend.op = XH_SPIS_OP_WRITE;
-  s_pend.reg = reg;
-  s_pend.seq = s_seq++;
-  s_pend.len = len;
-  std::memset(s_pend.data, 0, sizeof(s_pend.data));
-  std::memcpy(s_pend.data, data, len);
-  s_pend_active = true;
-  s_pend_sent = false;
-  s_done = false;
-  s_result = XH_STATUS_TIMEOUT;
-  ++s_stats.requests;
-  XH_OS_v1_CriticalExit(token);
-
-  const uint32_t t0 = XH_OS_v1_TickGet();
-  while (!s_done) {
-    if ((XH_OS_v1_TickGet() - t0) >= timeout_ms) {
-      const uint32_t t = XH_OS_v1_CriticalEnter();
-      s_pend_active = false;
-      ++s_stats.timeouts;
-      s_result = XH_STATUS_TIMEOUT;
-      XH_OS_v1_CriticalExit(t);
-      return XH_STATUS_TIMEOUT;
+    if (rx != nullptr) {
+      std::memcpy(rx, s_rx, len);
     }
-    XH_OS_v1_Delay(1u);
   }
   return s_result;
 }
@@ -419,14 +384,9 @@ XH_Status Core::Start()
   return XH_SPIS_v1_Start();
 }
 
-XH_Status Core::Read(uint8_t reg, uint8_t *buf, uint8_t len, uint32_t timeout_ms)
+XH_Status Core::Transfer(const uint8_t *tx, uint8_t len, uint8_t *rx, uint32_t timeout_ms)
 {
-  return XH_SPIS_v1_Read(reg, buf, len, timeout_ms);
-}
-
-XH_Status Core::Write(uint8_t reg, const uint8_t *data, uint8_t len, uint32_t timeout_ms)
-{
-  return XH_SPIS_v1_Write(reg, data, len, timeout_ms);
+  return XH_SPIS_v1_Transfer(tx, len, rx, timeout_ms);
 }
 
 void Core::Poll()
