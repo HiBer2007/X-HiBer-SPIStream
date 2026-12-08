@@ -43,9 +43,9 @@ struct Record {
  * 用法（MASTER）：
  * @code
  * XH::SPIS::Core::Init(&cfg);
- * uint8_t tx[2] = {0x00u | 0x80u, 0x55u};  /* BMI088 陀螺 CHIP_ID 读命令 */
+ * uint8_t tx[2] = {0x00u | 0x80u, 0x55u};   // BMI088 陀螺 CHIP_ID 读命令
  * uint8_t rx[2] = {0};
- * XH::SPIS::Core::Transfer(tx, 2u, rx, 100u);  /* rx[1] == 0x0F */
+ * XH::SPIS::Core::Transfer(tx, 2u, rx, 100u);   // rx[1] == 0x0F
  * @endcode
  */
 class Core {
