@@ -62,6 +62,8 @@ Record s_resp;
 bool s_resp_active;
 
 uint8_t s_seq;
+uint32_t s_req_recv;
+uint32_t s_xfer_done;
 bool s_inited;
 
 uint32_t Cycles(void)
@@ -188,6 +190,7 @@ void XH_SPIS_v1_Sink(void *ctx, const uint8_t *data, uint32_t len)
   }
 
   /* 服务端：执行真正的事务，把结果排进待发队列 */
+  ++s_req_recv;
   if ((r.op != XH_SPIS_OP_READ) && (r.op != XH_SPIS_OP_WRITE)) {
     ++s_stats.errors;
     return;
@@ -205,6 +208,7 @@ void XH_SPIS_v1_Sink(void *ctx, const uint8_t *data, uint32_t len)
     return;
   }
 
+  ++s_xfer_done;
   s_resp.op = (r.op == XH_SPIS_OP_READ) ? XH_SPIS_OP_READ_ACK : XH_SPIS_OP_WRITE_ACK;
   s_resp.reg = r.reg;
   s_resp.seq = r.seq;
@@ -236,6 +240,8 @@ XH_Status XH_SPIS_v1_Init(const XH_SPIS_Config *cfg)
   s_done = false;
   s_result = XH_STATUS_OK;
   s_seq = 0u;
+  s_req_recv = 0u;
+  s_xfer_done = 0u;
   s_rx_len = 0u;
 
   /* DWT 周期计数器：用于微秒级延迟计量 */
@@ -350,6 +356,8 @@ XH_Status XH_SPIS_v1_GetStats(XH_SPIS_Stats *out)
   if (out == nullptr) {
     return XH_STATUS_PTR_NULL;
   }
+  s_stats.servant_reqs = s_req_recv;
+  s_stats.servant_xfers = s_xfer_done;
   *out = s_stats;
   return XH_STATUS_OK;
 }
