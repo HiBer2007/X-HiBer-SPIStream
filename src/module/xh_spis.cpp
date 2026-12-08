@@ -57,9 +57,13 @@ uint8_t s_rx_len;
 bool s_done;
 XH_Status s_result;
 
-/* SERVANT：待回送的应答 */
-Record s_resp;
-bool s_resp_active;
+/* SERVANT：待回送的应答队列。
+   原来是单槽：下一条请求在应答发出前到达就会覆盖上一条，实测 66 次执行只回了 5 条。 */
+constexpr uint32_t kRespQueue = 4u;
+Record s_resp[kRespQueue];
+uint32_t s_resp_head;
+uint32_t s_resp_tail;
+uint32_t s_resp_overwrite;
 
 uint8_t s_seq;
 uint32_t s_req_recv;
@@ -127,9 +131,9 @@ uint32_t XH_SPIS_v1_Source(void *ctx, uint8_t *buf, uint32_t cap)
   const uint32_t token = XH_OS_v1_CriticalEnter();
 
   /* 服务端优先级更高：有应答就先把应答发出去 */
-  if (s_resp_active) {
-    Encode(s_resp, buf);
-    s_resp_active = false;
+  if (s_resp_head != s_resp_tail) {
+    Encode(s_resp[s_resp_tail], buf);
+    s_resp_tail = (s_resp_tail + 1u) % kRespQueue;
     XH_OS_v1_CriticalExit(token);
     return XH_SPIS_RECORD_BYTES;
   }
@@ -209,12 +213,18 @@ void XH_SPIS_v1_Sink(void *ctx, const uint8_t *data, uint32_t len)
   }
 
   ++s_xfer_done;
-  s_resp.op = (r.op == XH_SPIS_OP_READ) ? XH_SPIS_OP_READ_ACK : XH_SPIS_OP_WRITE_ACK;
-  s_resp.reg = r.reg;
-  s_resp.seq = r.seq;
-  s_resp.len = r.len;
-  std::memcpy(s_resp.data, rx, kMaxData);
-  s_resp_active = true;
+  const uint32_t next = (s_resp_head + 1u) % kRespQueue;
+  if (next == s_resp_tail) {
+    ++s_resp_overwrite;              /* 队列满：丢最旧的一条 */
+    s_resp_tail = (s_resp_tail + 1u) % kRespQueue;
+  }
+  Record &slot = s_resp[s_resp_head];
+  slot.op = (r.op == XH_SPIS_OP_READ) ? XH_SPIS_OP_READ_ACK : XH_SPIS_OP_WRITE_ACK;
+  slot.reg = r.reg;
+  slot.seq = r.seq;
+  slot.len = r.len;
+  std::memcpy(slot.data, rx, kMaxData);
+  s_resp_head = next;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -236,7 +246,9 @@ XH_Status XH_SPIS_v1_Init(const XH_SPIS_Config *cfg)
   s_pend = {};
   s_pend_active = false;
   s_pend_sent = false;
-  s_resp_active = false;
+  s_resp_head = 0u;
+  s_resp_tail = 0u;
+  s_resp_overwrite = 0u;
   s_done = false;
   s_result = XH_STATUS_OK;
   s_seq = 0u;
@@ -358,6 +370,7 @@ XH_Status XH_SPIS_v1_GetStats(XH_SPIS_Stats *out)
   }
   s_stats.servant_reqs = s_req_recv;
   s_stats.servant_xfers = s_xfer_done;
+  s_stats.servant_dropped = s_resp_overwrite;
   *out = s_stats;
   return XH_STATUS_OK;
 }

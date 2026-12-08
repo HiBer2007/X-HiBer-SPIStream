@@ -69,6 +69,7 @@ typedef struct XH_SPIS_Stats {
   uint32_t latency_count; /**< 参与统计的样本数，avg = sum/count */
   uint32_t servant_reqs;  /**< SERVANT：收到的请求记录数 */
   uint32_t servant_xfers; /**< SERVANT：实际执行的 SPI 事务数 */
+  uint32_t servant_dropped; /**< SERVANT：应答队列溢出丢弃数 */
 } XH_SPIS_Stats;
 
 /** @brief 配置。 */
