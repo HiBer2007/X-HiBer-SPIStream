@@ -55,19 +55,7 @@ C++ 权威接口：`XH::SPIS::v1::{Core, Latency, Record}`（`Core::Transfer/Sta
 （应答到达但无匹配请求——区分"没回来"与"回来晚"）/ `latency_{min,sum,max}_us /
 latency_count` / SERVANT 侧 `servant_reqs / servant_xfers / servant_dropped`。
 
-## 实测（RM C 双板，BMI088 陀螺 die，2026-12-08）
-
-- 场景：板B=MASTER 经 CAN 读板A 陀螺（CHIP_ID 与 RATE_X），请求间隔 500 ms，
-  超时 300 ms；总线上还有 100 B CANP 大包（50 ms 周期）与 CANStream demo 流量。
-- 稳态 30 s 窗口：**171 请求 / 170 应答（99.4%）**，1 次超时与调试器附着同时刻
-  （OpenOCD 连接瞬间的 CPU 停顿），`late=0`、`err=0`；
-- 延迟：**min 3.99 ms**（≈4 个 1 ms 会话线程节拍的下限），**窗口均值 8.7 ms**
-  （Δsum/Δcount = 1486492/170）；开机不同步窗口峰值 ~296 ms（两板启动时序错开
-  + 期间软复位，计数器为开机累计，分析时用窗口差分）；
-- SERVANT 侧：`req_recv == xfer_done`（每一条到达的请求都执行并应答），
-  `resp_overwrite = 0`（深度 4 应答队列从未溢出）。
-
-## 已知边界
+## 注意事项
 
 - 一个 SPIS 实例绑一条片选（SERVANT 的 transfer 回调自己管 CS）；要同时透传
   两颗 die（如 BMI088 加速度），需要第二个会话/实例或记录格式 v2 增加 CS 字节。
